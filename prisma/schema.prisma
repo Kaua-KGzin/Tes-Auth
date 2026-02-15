@@ -1,0 +1,199 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum IdentityStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum WalletTransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  BET_LOCK
+  BET_UNLOCK
+  BET_SETTLEMENT
+  ADJUSTMENT
+}
+
+enum WalletTransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum SportEventStatus {
+  SCHEDULED
+  LIVE
+  FINISHED
+  CANCELLED
+}
+
+enum EventOutcome {
+  HOME
+  AWAY
+  DRAW
+  VOID
+}
+
+enum BetStatus {
+  PENDING
+  WON
+  LOST
+  VOID
+  CANCELLED
+}
+
+model User {
+  id               String                 @id @default(uuid()) @db.Uuid
+  email            String                 @unique
+  passwordHash     String
+  fullName         String
+  role             UserRole               @default(USER)
+  identityStatus   IdentityStatus         @default(PENDING)
+  isActive         Boolean                @default(true)
+  lastLoginAt      DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  wallet           Wallet?
+  passwordResets   PasswordResetToken[]
+  refreshSessions  RefreshSession[]
+  bets             Bet[]
+  identityCheck    IdentityVerification?
+  managedEvents    SportEvent[]           @relation("EventManager")
+}
+
+model Wallet {
+  id               String                 @id @default(uuid()) @db.Uuid
+  userId           String                 @unique @db.Uuid
+  availableBalance Decimal                @db.Decimal(18, 2) @default(0)
+  lockedBalance    Decimal                @db.Decimal(18, 2) @default(0)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions     WalletTransaction[]
+  bets             Bet[]
+}
+
+model WalletTransaction {
+  id             String                   @id @default(uuid()) @db.Uuid
+  walletId       String                   @db.Uuid
+  type           WalletTransactionType
+  status         WalletTransactionStatus  @default(SUCCESS)
+  amount         Decimal                  @db.Decimal(18, 2)
+  reference      String?
+  metadata       Json?
+  createdAt      DateTime                 @default(now())
+  wallet         Wallet                   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt(sort: Desc)])
+}
+
+model SportEvent {
+  id             String                   @id @default(uuid()) @db.Uuid
+  name           String
+  league         String
+  startsAt       DateTime
+  status         SportEventStatus         @default(SCHEDULED)
+  result         EventOutcome?
+  closedAt       DateTime?
+  createdById    String?                  @db.Uuid
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  createdBy      User?                    @relation("EventManager", fields: [createdById], references: [id], onDelete: SetNull)
+  odds           EventOdd[]
+  bets           Bet[]
+
+  @@index([startsAt])
+  @@index([status, startsAt])
+}
+
+model EventOdd {
+  id             String                   @id @default(uuid()) @db.Uuid
+  eventId        String                   @db.Uuid
+  selection      EventOutcome
+  value          Decimal                  @db.Decimal(8, 2)
+  isActive       Boolean                  @default(true)
+  version        Int                      @default(1)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  event          SportEvent               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  bets           Bet[]
+
+  @@index([eventId, isActive])
+  @@unique([eventId, selection, version])
+}
+
+model Bet {
+  id                     String            @id @default(uuid()) @db.Uuid
+  userId                 String            @db.Uuid
+  walletId               String            @db.Uuid
+  eventId                String            @db.Uuid
+  oddId                  String            @db.Uuid
+  selection              EventOutcome
+  oddValueSnapshot       Decimal           @db.Decimal(8, 2)
+  stake                  Decimal           @db.Decimal(18, 2)
+  potentialPayout        Decimal           @db.Decimal(18, 2)
+  status                 BetStatus         @default(PENDING)
+  settledPayout          Decimal?          @db.Decimal(18, 2)
+  settledAt              DateTime?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  user                   User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet                 Wallet            @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  event                  SportEvent        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  odd                    EventOdd          @relation(fields: [oddId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([eventId, status])
+  @@index([walletId, status])
+}
+
+model PasswordResetToken {
+  id             String                   @id @default(uuid()) @db.Uuid
+  userId         String                   @db.Uuid
+  tokenHash      String                   @unique
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime                 @default(now())
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+}
+
+model RefreshSession {
+  id             String                   @id @default(uuid()) @db.Uuid
+  userId         String                   @db.Uuid
+  tokenHash      String                   @unique
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime                 @default(now())
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+}
+
+model IdentityVerification {
+  id             String                   @id @default(uuid()) @db.Uuid
+  userId         String                   @unique @db.Uuid
+  documentId     String
+  status         IdentityStatus           @default(PENDING)
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
